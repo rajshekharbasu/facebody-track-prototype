@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# MediaPipe / model assets downloaded at runtime
+models/*.task
+models/*.tflite
+
+# Per-user calibration (personal, machine-specific)
+models/neutral_baseline.json
+models/posture_baseline.json
+
+# Captured/recorded output
+recordings/
+*.mp4
+*.avi
+logs/
+*.csv
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/

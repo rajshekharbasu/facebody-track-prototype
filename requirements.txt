@@ -1,0 +1,7 @@
+# Core runtime dependencies for the emotion tracker
+mediapipe==0.10.35
+opencv-python>=4.9
+numpy>=1.26
+
+# Web viewer (run_web.py): stream the annotated feed to a browser
+flask>=3.0

@@ -1,0 +1,597 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Emotion Tracker — Live</title>
+<style>
+  /* --- Font smoothing: crisper text on macOS (typography.md) --- */
+  html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+
+  :root {
+    --bg: #0b0d11;
+    --surface: #14181e;
+    --surface-2: #1b212a;       /* inner track / nested surface */
+    --text: #e7ebf0;
+    --muted: #8b94a3;
+    --track: rgba(255,255,255,0.06);
+    --accent: #9ca3af;          /* driven by the current emotion */
+    /* Shadow-as-border, dark mode = single white ring + ambient depth (surfaces.md) */
+    --shadow-card:
+      0 0 0 1px rgba(255,255,255,0.08),
+      0 10px 30px rgba(0,0,0,0.45);
+    --ease: cubic-bezier(0.2, 0, 0, 1);
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(1200px 600px at 50% -200px, #11151b 0%, var(--bg) 60%);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    min-height: 100vh;
+    padding: 28px 20px 48px;
+  }
+  .num { font-variant-numeric: tabular-nums; }  /* dynamic numbers, no layout shift */
+
+  .wrap { max-width: 1080px; margin: 0 auto; }
+
+  /* --- Header --- */
+  header { margin: 0 0 20px; }
+  h1 {
+    font-size: 22px; font-weight: 650; letter-spacing: -0.01em;
+    margin: 0 0 4px; text-wrap: balance;
+  }
+  .sub { color: var(--muted); font-size: 13.5px; margin: 0; max-width: 60ch; text-wrap: pretty; }
+
+  /* --- Layout --- */
+  .grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
+  }
+  .col { display: flex; flex-direction: column; gap: 16px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+
+  /* --- Cards: concentric radius (outer 20 = inner 8 + padding 12), shadow not border --- */
+  .card {
+    background: var(--surface);
+    border-radius: 20px;
+    padding: 12px;
+    box-shadow: var(--shadow-card);
+  }
+  .card-pad { padding: 16px; border-radius: 24px; }  /* 24 = 8 + 16 */
+  .card-title {
+    font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;
+    color: var(--muted); margin: 0 0 12px;
+  }
+
+  /* --- Video --- */
+  .video-wrap { position: relative; line-height: 0; border-radius: 8px; overflow: hidden; background: #000; }
+  .video-wrap img {
+    display: block; width: 100%; height: auto; border-radius: 8px;
+    /* Image outline: pure white at 10% in dark mode, inset (surfaces.md) */
+    outline: 1px solid rgba(255,255,255,0.10); outline-offset: -1px;
+  }
+  .chips { display: flex; gap: 8px; padding: 12px 4px 2px; flex-wrap: wrap; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 7px;
+    background: var(--surface-2); border-radius: 8px; padding: 7px 11px;
+    font-size: 12.5px; color: var(--muted);
+  }
+  .chip b { color: var(--text); font-weight: 600; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); transition: background-color 200ms ease-out; }
+  [data-face="1"] .dot.live { background: #34d399; box-shadow: 0 0 0 3px rgba(52,211,153,0.18); }
+
+  /* --- Emotion hero --- */
+  .hero { display: flex; align-items: center; gap: 16px; }
+  .emoji {
+    font-size: 52px; line-height: 1; width: 64px; text-align: center;
+    /* one-shot pop on change, retriggered from JS */
+  }
+  .emoji.pop { animation: pop 300ms var(--ease); }
+  @keyframes pop {
+    from { opacity: 0; transform: scale(0.25); filter: blur(4px); }
+    to   { opacity: 1; transform: scale(1);    filter: blur(0); }
+  }
+  .hero-main { flex: 1; min-width: 0; }
+  .emotion-label {
+    font-size: 30px; font-weight: 680; letter-spacing: -0.02em; line-height: 1.1;
+    color: var(--accent); transition: color 240ms ease-out;
+  }
+  .conf-row { display: flex; align-items: baseline; justify-content: space-between; margin: 10px 0 6px; }
+  .conf-row span { font-size: 12.5px; color: var(--muted); }
+  .conf-val { color: var(--text); font-weight: 600; }
+  .bar { height: 8px; border-radius: 999px; background: var(--track); overflow: hidden; }
+  .bar > i {
+    display: block; height: 100%; width: 0%; border-radius: 999px;
+    background: var(--accent);
+    transition: width 220ms var(--ease), background-color 240ms ease-out;
+  }
+  [data-face="0"] .hero, [data-face="0"] #dist { opacity: 0.4; transition: opacity 240ms ease-out; }
+
+  /* --- Distribution & expression rows --- */
+  .rows { display: flex; flex-direction: column; gap: 10px; }
+  .row { display: grid; grid-template-columns: 78px 1fr 42px; align-items: center; gap: 10px; }
+  .row .name { font-size: 13px; color: var(--muted); text-transform: capitalize; }
+  .row.active .name { color: var(--text); font-weight: 600; }
+  .row .val { font-size: 12.5px; color: var(--muted); text-align: right; }
+  .row .track { height: 7px; border-radius: 999px; background: var(--track); overflow: hidden; }
+  .row .track > i {
+    display: block; height: 100%; width: 0%; border-radius: 999px;
+    transition: width 220ms var(--ease), background-color 240ms ease-out;
+  }
+  .exp .name { text-transform: none; font-variant-numeric: tabular-nums; }
+
+  .banner {
+    display: none; margin: 0 0 16px; padding: 12px 14px; border-radius: 12px;
+    background: rgba(248,113,113,0.12); color: #fecaca; font-size: 13px;
+    box-shadow: 0 0 0 1px rgba(248,113,113,0.25);
+  }
+  .banner.show { display: block; }
+
+  /* --- Staggered enter on load (animations.md) --- */
+  .enter { opacity: 0; animation: enter 480ms var(--ease) forwards; animation-delay: var(--delay, 0ms); }
+  @keyframes enter {
+    from { opacity: 0; transform: translateY(12px); filter: blur(4px); }
+    to   { opacity: 1; transform: none;             filter: blur(0); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .enter { animation: none; opacity: 1; }
+    .emoji.pop { animation: none; }
+    .bar > i, .row .track > i { transition: none; }
+    .btn { transition: none; }
+  }
+
+  /* --- Card header with an action, calibrate button --- */
+  .card-head { display: flex; align-items: center; justify-content: space-between; margin: 0 0 12px; gap: 12px; }
+  .card-head .card-title { margin: 0; }
+  .btn {
+    appearance: none; border: 0; cursor: pointer;
+    background: var(--surface-2); color: var(--text);
+    font-size: 12.5px; font-weight: 600; padding: 8px 13px; border-radius: 9px;
+    /* shadow-as-border, not a solid border (surfaces.md) */
+    box-shadow: 0 0 0 1px rgba(255,255,255,0.08);
+    /* explicit properties only — never transition: all (performance.md) */
+    transition: box-shadow 150ms ease-out, scale 150ms ease-out, opacity 150ms ease-out;
+  }
+  .btn:hover { box-shadow: 0 0 0 1px rgba(255,255,255,0.14); }
+  .btn:active { scale: 0.96; }                 /* tactile press (animations.md) */
+  .btn:disabled { opacity: 0.6; cursor: default; scale: 1; }
+  /* The button is comfortably over the 40x40 minimum hit area. */
+
+  .cal-status { font-size: 12px; color: var(--muted); margin: 12px 0 0; }
+  .cal-status b { color: #34d399; font-weight: 600; }
+
+  .hint {
+    display: none; margin: 10px 0 0; font-size: 12px; color: #fcd34d;
+  }
+  [data-rel="low"] .hint { display: block; }
+
+  /* --- Face signals grid --- */
+  .signals { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .sig {
+    background: var(--surface-2); border-radius: 8px; padding: 10px 12px;
+    display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  }
+  .sig .k { font-size: 12px; color: var(--muted); }
+  .sig .v { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  /* --- Posture (body) --- */
+  .posture-label {
+    font-size: 20px; font-weight: 650; letter-spacing: -0.01em;
+    color: var(--text); margin: 0 0 12px; text-wrap: balance;
+  }
+  [data-body="0"] #posture-rows, [data-body="0"] .posture-label {
+    opacity: 0.4; transition: opacity 240ms ease-out;
+  }
+
+  /* --- Fused state: affect plane + meters --- */
+  .fused-row { display: flex; gap: 16px; align-items: center; }
+  .affect {
+    position: relative; width: 132px; height: 132px; flex: none;
+    background: var(--surface-2); border-radius: 12px;
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06);
+  }
+  .affect::before, .affect::after { content: ""; position: absolute; background: rgba(255,255,255,0.10); }
+  .affect::before { left: 50%; top: 8px; bottom: 8px; width: 1px; }
+  .affect::after { top: 50%; left: 8px; right: 8px; height: 1px; }
+  .affect-dot {
+    position: absolute; left: 50%; top: 50%; width: 14px; height: 14px;
+    border-radius: 50%; background: var(--muted); transform: translate(-50%, -50%);
+    box-shadow: 0 0 0 4px rgba(255,255,255,0.06);
+    transition: left 240ms var(--ease), top 240ms var(--ease), background-color 240ms ease-out;
+  }
+  .axlabel { position: absolute; font-size: 9px; color: var(--muted); letter-spacing: 0.02em; }
+  .ax-t { top: 3px; left: 50%; transform: translateX(-50%); }
+  .ax-b { bottom: 3px; left: 50%; transform: translateX(-50%); }
+  .ax-l { left: 4px; top: 50%; transform: translateY(-50%); }
+  .ax-r { right: 4px; top: 50%; transform: translateY(-50%); }
+  .fused-main { flex: 1; min-width: 0; }
+  .fused-label {
+    font-size: 22px; font-weight: 680; letter-spacing: -0.01em;
+    margin: 0 0 12px; color: var(--text); text-wrap: balance;
+  }
+  .meter { margin: 0 0 9px; }
+  .meter:last-child { margin-bottom: 0; }
+  .meter-head { display: flex; justify-content: space-between; font-size: 11.5px;
+    color: var(--muted); margin: 0 0 5px; }
+  .meter-head .num { color: var(--text); font-weight: 600; }
+  .bp { position: relative; height: 8px; border-radius: 999px; background: var(--track); }
+  .bp::before { content: ""; position: absolute; left: 50%; top: -2px; bottom: -2px;
+    width: 1px; background: rgba(255,255,255,0.18); }
+  .bp > i { position: absolute; top: 0; left: 50%; width: 0%; height: 100%; border-radius: 999px;
+    transition: left 220ms var(--ease), width 220ms var(--ease), background-color 240ms ease-out; }
+  .uni { height: 8px; border-radius: 999px; background: var(--track); overflow: hidden; }
+  .uni > i { display: block; height: 100%; width: 0%; border-radius: 999px;
+    background: #5eead4; transition: width 220ms var(--ease); }
+  .btn.rec-on { box-shadow: 0 0 0 1px rgba(248,113,113,0.55); color: #fecaca; }
+  @media (max-width: 440px) { .affect { display: none; } }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="enter" style="--delay: 0ms">
+      <h1>Emotion Tracker — Live</h1>
+      <p class="sub">Phase 1–3 · 478 face landmarks → 52 expression blendshapes → emotion estimate. Everything runs on-device; this is a signal, not a verdict.</p>
+    </header>
+
+    <div id="banner" class="banner"></div>
+
+    <div class="grid">
+      <!-- Video -->
+      <section class="card enter" style="--delay: 80ms">
+        <div class="video-wrap"><img src="/video_feed" alt="Live annotated camera feed" /></div>
+        <div class="chips">
+          <span class="chip"><span class="dot live"></span><span id="status">Connecting…</span></span>
+          <span class="chip">FPS <b class="num" id="fps">0.0</b></span>
+          <span class="chip">Faces <b class="num" id="faces">0</b></span>
+        </div>
+      </section>
+
+      <!-- Right column -->
+      <div class="col">
+        <section class="card card-pad enter" style="--delay: 150ms" id="fused-card">
+          <div class="card-head">
+            <p class="card-title">Overall state · face + body</p>
+            <button class="btn" id="record" type="button">● Record</button>
+          </div>
+          <div class="fused-row">
+            <div class="affect">
+              <span class="axlabel ax-t">excited</span>
+              <span class="axlabel ax-b">calm</span>
+              <span class="axlabel ax-l">neg</span>
+              <span class="axlabel ax-r">pos</span>
+              <div class="affect-dot" id="affect-dot"></div>
+            </div>
+            <div class="fused-main">
+              <div class="fused-label" id="fused-label">—</div>
+              <div class="meter">
+                <div class="meter-head"><span>Valence</span><span class="num" id="m-val">0.00</span></div>
+                <div class="bp"><i id="f-val"></i></div>
+              </div>
+              <div class="meter">
+                <div class="meter-head"><span>Arousal</span><span class="num" id="m-aro">0.00</span></div>
+                <div class="bp"><i id="f-aro"></i></div>
+              </div>
+              <div class="meter">
+                <div class="meter-head"><span>Engagement</span><span class="num" id="m-eng">0%</span></div>
+                <div class="uni"><i id="f-eng"></i></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="card card-pad enter" style="--delay: 200ms" id="emotion-card">
+          <div class="card-head">
+            <p class="card-title">Detected emotion</p>
+            <button class="btn" id="calibrate" type="button">Calibrate neutral</button>
+          </div>
+          <div class="hero">
+            <div class="emoji" id="emoji">😐</div>
+            <div class="hero-main">
+              <div class="emotion-label" id="label">—</div>
+              <div class="conf-row"><span>Confidence</span><span class="conf-val num" id="conf">0%</span></div>
+              <div class="bar"><i id="conf-bar"></i></div>
+            </div>
+          </div>
+          <p class="cal-status" id="cal-status">Not calibrated — relax your face and click Calibrate.</p>
+          <p class="hint">⚠ Head turned — reliability is low, hold steadier for a confident read.</p>
+        </section>
+
+        <section class="card card-pad enter" style="--delay: 240ms">
+          <p class="card-title">Distribution</p>
+          <div class="rows" id="dist"></div>
+        </section>
+
+        <section class="card card-pad enter" style="--delay: 320ms">
+          <p class="card-title">Face signals</p>
+          <div class="signals">
+            <div class="sig"><span class="k">Head yaw</span><span class="v" id="sig-yaw">—</span></div>
+            <div class="sig"><span class="k">Head pitch</span><span class="v" id="sig-pitch">—</span></div>
+            <div class="sig"><span class="k">Head roll</span><span class="v" id="sig-roll">—</span></div>
+            <div class="sig"><span class="k">Reliability</span><span class="v" id="sig-rel">—</span></div>
+            <div class="sig"><span class="k">Eye openness</span><span class="v" id="sig-ear">—</span></div>
+            <div class="sig"><span class="k">Mouth open</span><span class="v" id="sig-mar">—</span></div>
+          </div>
+        </section>
+
+        <section class="card card-pad enter" style="--delay: 400ms" id="posture-card">
+          <div class="card-head">
+            <p class="card-title">Posture (body)</p>
+            <button class="btn" id="calibrate-posture" type="button">Calibrate posture</button>
+          </div>
+          <div class="posture-label" id="posture-label">—</div>
+          <div class="rows" id="posture-rows"></div>
+          <p class="cal-status" id="posture-note">Body not detected yet — sit so your head and shoulders are in frame.</p>
+        </section>
+
+        <section class="card card-pad enter" style="--delay: 480ms">
+          <p class="card-title">Active expressions</p>
+          <div class="rows exp" id="exp"></div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+<script>
+  const EMOTIONS = ["neutral","happy","sad","angry","surprised","fearful","disgusted"];
+  const COLOR = { neutral:"#9ca3af", happy:"#34d399", sad:"#60a5fa", angry:"#f87171",
+                  surprised:"#fbbf24", fearful:"#a78bfa", disgusted:"#84cc16" };
+  const EXP_SLOTS = 6;
+  const cap = s => s ? s[0].toUpperCase() + s.slice(1) : s;
+  const pct = v => Math.round((v || 0) * 100);
+
+  // Build fixed rows once so widths can transition instead of re-rendering.
+  const distEl = document.getElementById("dist");
+  const distRows = {};
+  for (const e of EMOTIONS) {
+    const row = document.createElement("div");
+    row.className = "row"; row.dataset.emotion = e;
+    row.innerHTML = `<div class="name">${e}</div>
+      <div class="track"><i style="background:${COLOR[e]}"></i></div>
+      <div class="val num">0%</div>`;
+    distEl.appendChild(row);
+    distRows[e] = { row, fill: row.querySelector("i"), val: row.querySelector(".val") };
+  }
+
+  const expEl = document.getElementById("exp");
+  const expRows = [];
+  for (let i = 0; i < EXP_SLOTS; i++) {
+    const row = document.createElement("div");
+    row.className = "row";
+    row.innerHTML = `<div class="name">—</div>
+      <div class="track"><i style="background:#5eead4"></i></div>
+      <div class="val num">0%</div>`;
+    expEl.appendChild(row);
+    expRows.push({ row, name: row.querySelector(".name"), fill: row.querySelector("i"), val: row.querySelector(".val") });
+  }
+
+  // Posture bars (uprightness / openness / energy).
+  const POSTURE = [
+    { key: "uprightness", name: "Uprightness", color: "#34d399" },
+    { key: "openness",    name: "Openness",    color: "#60a5fa" },
+    { key: "energy",      name: "Movement",    color: "#fbbf24" },
+  ];
+  const postureEl = document.getElementById("posture-rows");
+  const postureRows = {};
+  for (const p of POSTURE) {
+    const row = document.createElement("div");
+    row.className = "row";
+    row.innerHTML = `<div class="name">${p.name}</div>
+      <div class="track"><i style="background:${p.color}"></i></div>
+      <div class="val num">0%</div>`;
+    postureEl.appendChild(row);
+    postureRows[p.key] = { fill: row.querySelector("i"), val: row.querySelector(".val") };
+  }
+
+  const el = id => document.getElementById(id);
+  const banner = el("banner");
+  let prevLabel = null;
+
+  function setEmoji(emoji) {
+    const e = el("emoji");
+    if (e.textContent === emoji) return;
+    e.textContent = emoji;
+    e.classList.remove("pop"); void e.offsetWidth; e.classList.add("pop");  // retrigger
+  }
+
+  const fmtDeg = v => (v == null ? "—" : (v >= 0 ? "+" : "") + Math.round(v) + "°");
+
+  function renderCalibration(cal) {
+    if (!cal) return;
+    const btn = el("calibrate"), st = el("cal-status");
+    if (cal.active) {
+      btn.disabled = true;
+      btn.textContent = "Hold still… " + Math.round(cal.progress * 100) + "%";
+      st.textContent = "Capturing your neutral face — keep a relaxed expression.";
+    } else {
+      btn.disabled = false;
+      btn.textContent = cal.calibrated ? "Recalibrate" : "Calibrate neutral";
+      st.innerHTML = cal.calibrated
+        ? "Calibrated <b>✓</b> — expressions are measured relative to your neutral face."
+        : "Not calibrated — relax your face and click Calibrate.";
+    }
+  }
+
+  function renderSignals(sig) {
+    if (!sig) return;
+    el("sig-yaw").textContent = fmtDeg(sig.yaw);
+    el("sig-pitch").textContent = fmtDeg(sig.pitch);
+    el("sig-roll").textContent = fmtDeg(sig.roll);
+    el("sig-rel").textContent = pct(sig.quality) + "%";
+    el("sig-ear").textContent = (sig.eye_openness ?? 0).toFixed(2);
+    el("sig-mar").textContent = (sig.mouth_open ?? 0).toFixed(2);
+    document.body.dataset.rel = (sig.quality < 0.5) ? "low" : "ok";
+  }
+
+  function clearSignals() {
+    for (const id of ["sig-yaw","sig-pitch","sig-roll","sig-rel","sig-ear","sig-mar"])
+      el(id).textContent = "—";
+  }
+
+  function renderBody(body) {
+    if (!body) return;  // body tracking disabled
+    const detected = body.detected && body.reliability > 0;
+    document.body.dataset.body = detected ? "1" : "0";
+    if (!detected) {
+      el("posture-label").textContent = "Body not visible";
+      el("posture-note").textContent =
+        "Sit so your head and shoulders are in frame.";
+      for (const p of POSTURE) { postureRows[p.key].fill.style.width = "0%";
+        postureRows[p.key].val.textContent = "—"; }
+      return;
+    }
+    el("posture-label").textContent = body.label;
+    for (const p of POSTURE) {
+      const v = body[p.key] || 0;
+      postureRows[p.key].fill.style.width = pct(v) + "%";
+      postureRows[p.key].val.textContent = pct(v) + "%";
+    }
+    const lean = body.lean || 0;
+    const dir = Math.abs(lean) < 0.2 ? "centered" : (lean > 0 ? "leaning right" : "leaning left");
+    el("posture-note").textContent =
+      `Head ${dir} · shoulder tilt ${fmtDeg(body.tilt_deg)}`;
+  }
+
+  el("calibrate").addEventListener("click", async () => {
+    el("calibrate").disabled = true;  // instant feedback; render() takes over from /state
+    try { await fetch("/calibrate", { method: "POST" }); } catch (e) {}
+  });
+
+  function setBipolar(id, v, posColor, negColor) {
+    const i = el(id), mag = Math.min(1, Math.abs(v || 0));
+    if ((v || 0) >= 0) { i.style.left = "50%"; i.style.width = (mag * 50) + "%"; i.style.background = posColor; }
+    else { i.style.left = (50 - mag * 50) + "%"; i.style.width = (mag * 50) + "%"; i.style.background = negColor; }
+  }
+
+  function renderFused(f) {
+    const dot = el("affect-dot");
+    if (!f) {
+      el("fused-label").textContent = "—";
+      setBipolar("f-val", 0, "#34d399", "#f87171");
+      setBipolar("f-aro", 0, "#fbbf24", "#60a5fa");
+      el("f-eng").style.width = "0%";
+      el("m-val").textContent = "0.00"; el("m-aro").textContent = "0.00"; el("m-eng").textContent = "0%";
+      dot.style.left = "50%"; dot.style.top = "50%"; dot.style.background = "var(--muted)";
+      return;
+    }
+    el("fused-label").textContent = f.label;
+    setBipolar("f-val", f.valence, "#34d399", "#f87171");
+    setBipolar("f-aro", f.arousal, "#fbbf24", "#60a5fa");
+    el("f-eng").style.width = pct(f.engagement) + "%";
+    el("m-val").textContent = (f.valence >= 0 ? "+" : "") + f.valence.toFixed(2);
+    el("m-aro").textContent = (f.arousal >= 0 ? "+" : "") + f.arousal.toFixed(2);
+    el("m-eng").textContent = pct(f.engagement) + "%";
+    dot.style.left = ((f.valence + 1) / 2 * 100) + "%";
+    dot.style.top = ((1 - (f.arousal + 1) / 2) * 100) + "%";
+    dot.style.background = f.valence > 0.15 ? "#34d399" : (f.valence < -0.15 ? "#f87171" : "#9ca3af");
+  }
+
+  function renderPostureCal(pc) {
+    if (!pc) return;
+    const btn = el("calibrate-posture");
+    if (pc.active) {
+      btn.disabled = true;
+      btn.textContent = "Sit upright… " + Math.round(pc.progress * 100) + "%";
+      el("posture-note").textContent = "Capturing your upright posture — sit tall and hold still.";
+    } else {
+      btn.disabled = false;
+      btn.textContent = pc.calibrated ? "Recalibrate" : "Calibrate posture";
+    }
+  }
+
+  function renderRecording(rec) {
+    if (!rec) return;
+    const btn = el("record");
+    if (rec.recording) {
+      btn.classList.add("rec-on");
+      btn.textContent = "■ Stop" + (rec.count ? " (" + rec.count + ")" : "");
+    } else {
+      btn.classList.remove("rec-on");
+      btn.textContent = "● Record";
+    }
+  }
+
+  el("calibrate-posture").addEventListener("click", async () => {
+    el("calibrate-posture").disabled = true;
+    try { await fetch("/calibrate_posture", { method: "POST" }); } catch (e) {}
+  });
+  el("record").addEventListener("click", async () => {
+    try { await fetch("/record", { method: "POST" }); } catch (e) {}
+  });
+
+  function render(s) {
+    if (!s || s.ok === false) {
+      banner.textContent = (s && s.error) ? ("Camera error: " + s.error) : "Waiting for the camera…";
+      banner.classList.add("show");
+      el("status").textContent = "Offline";
+      document.body.dataset.face = "0";
+      return;
+    }
+    banner.classList.remove("show");
+    el("fps").textContent = (s.fps ?? 0).toFixed(1);
+    el("faces").textContent = s.num_faces ?? 0;
+    renderCalibration(s.calibration);
+    renderBody(s.body);
+    renderFused(s.fused);
+    renderPostureCal(s.posture_calibration);
+    renderRecording(s.recording);
+
+    if (!s.face) {
+      document.body.dataset.face = "0";
+      document.body.dataset.rel = "ok";
+      el("status").textContent = "No face detected";
+      el("label").textContent = "No face";
+      el("label").style.color = "var(--muted)";
+      clearSignals();
+      return;
+    }
+
+    document.body.dataset.face = "1";
+    el("status").textContent = "Tracking";
+    const em = s.emotion;
+    renderSignals(s.signals);
+    document.documentElement.style.setProperty("--accent", em.color);
+
+    setEmoji(em.emoji);
+    el("label").textContent = cap(em.label);
+    el("label").style.color = em.color;
+    el("conf").textContent = pct(em.confidence) + "%";
+    el("conf-bar").style.width = pct(em.confidence) + "%";
+
+    for (const e of EMOTIONS) {
+      const r = distRows[e], v = (em.scores && em.scores[e]) || 0;
+      r.fill.style.width = pct(v) + "%";
+      r.val.textContent = pct(v) + "%";
+      r.row.classList.toggle("active", e === em.label);
+    }
+
+    const exps = s.expressions || [];
+    expRows.forEach((r, i) => {
+      if (i < exps.length) {
+        const [name, score] = exps[i];
+        r.name.textContent = name;
+        r.fill.style.width = pct(score) + "%";
+        r.val.textContent = pct(score) + "%";
+        r.row.style.opacity = "1";
+      } else {
+        r.fill.style.width = "0%"; r.val.textContent = "—"; r.row.style.opacity = "0.4";
+      }
+    });
+  }
+
+  async function tick() {
+    try {
+      const r = await fetch("/state", { cache: "no-store" });
+      render(await r.json());
+    } catch (e) {
+      el("status").textContent = "Reconnecting…";
+    }
+  }
+  setInterval(tick, 120);
+  tick();
+</script>
+</body>
+</html>
